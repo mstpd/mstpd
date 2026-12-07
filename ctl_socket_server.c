@@ -253,6 +253,9 @@ static void ctl_rcv_handler(uint32_t events, struct epoll_event_handler *p)
     iov[1].iov_len = mhdr.lout;
     iov[2].iov_base = msg_logbuf;
     iov[2].iov_len = mhdr.llog;
+    /* Sending the client's credentials back as ours needs CAP_SYS_ADMIN. */
+    msg.msg_control = NULL;
+    msg.msg_controllen = 0;
     l = sendmsg(p->fd, &msg, MSG_NOSIGNAL);
     if(0 > l)
         ERROR("CTL: Couldn't send response: %m");
