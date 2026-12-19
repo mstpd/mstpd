@@ -312,24 +312,34 @@ static int br_linkdump(struct mnl_socket *mnl, int family)
 
 static inline void br_ev_handler(uint32_t events, struct epoll_event_handler *h)
 {
-    char buf[MNL_SOCKET_BUFFER_SIZE];
+    static char buf[MNL_SOCKET_DUMP_SIZE];
     int ret;
 
     INFO("rcv messages");
 
-    ret = mnl_socket_recvfrom(mnl, buf, sizeof(buf));
-    while(ret > 0)
+    while(1)
     {
-        ret = mnl_cb_run(buf, ret, 0, 0, link_cb, NULL);
-        if(ret <= MNL_CB_STOP)
-            break;
-
         ret = mnl_socket_recvfrom(mnl, buf, sizeof(buf));
-    }
+        if(ret < 0)
+        {
+            int err = errno;
 
-    if(ret == -1)
-    {
-        ERROR("Error on bridge monitoring socket: %m");
+            if(err == EINTR)
+                continue;
+            if(err == EAGAIN || err == EWOULDBLOCK)
+                return;
+            ERROR("Error on bridge monitoring socket: %s", strerror(err));
+            /* Events were lost (ENOBUFS) or one was too big (ENOSPC):
+             * keep reading what is still queued */
+            if(err == ENOBUFS || err == ENOSPC)
+                continue;
+            return;
+        }
+        if(ret == 0)
+            return;
+
+        if(mnl_cb_run(buf, ret, 0, 0, link_cb, NULL) < 0)
+            ERROR("Error parsing bridge monitoring message: %m");
     }
 }
 
