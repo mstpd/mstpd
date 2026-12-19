@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <time.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -62,8 +63,10 @@ static int state_seq;
 static int mnl_talk(struct mnl_socket *nl, struct nlmsghdr *msg,
                     struct nlmsghdr **answer)
 {
-    char buf[MNL_SOCKET_BUFFER_SIZE];
+    char buf[MNL_SOCKET_DUMP_SIZE];
     unsigned int seq = ++state_seq;
+    unsigned int portid = mnl_socket_get_portid(nl);
+    struct nlmsghdr *reply;
     int ret;
 
     msg->nlmsg_seq = seq;
@@ -76,23 +79,41 @@ static int mnl_talk(struct mnl_socket *nl, struct nlmsghdr *msg,
         return -1;
     }
 
-    ret = mnl_socket_recvfrom(nl, buf, sizeof(*buf));
-    if(ret < 0)
+    while(1)
     {
-        ERROR("mnl_socket_recvfrom failed: %m");
-        return -1;
+        ret = mnl_socket_recvfrom(nl, buf, sizeof(buf));
+        if(ret < 0)
+        {
+            if(errno == EINTR)
+                continue;
+            ERROR("mnl_socket_recvfrom failed: %m");
+            return -1;
+        }
+
+        reply = (struct nlmsghdr *)buf;
+        /* Skip a stale reply to an earlier request */
+        if(mnl_nlmsg_ok(reply, ret) && reply->nlmsg_seq != seq)
+            continue;
+
+        break;
     }
 
-    if(mnl_cb_run(buf, ret, seq, mnl_socket_get_portid(nl), NULL, NULL) < 0)
+    /* For an ACK, mnl_cb_run() sets errno to the kernel's error, if any */
+    if(mnl_cb_run(buf, ret, seq, portid, NULL, NULL) < 0)
     {
-        ERROR("mnl_cb_run failed: %m");
+        ERROR("RTNETLINK answers: %m");
         return -1;
     }
 
     if(answer)
     {
-        *answer = malloc(msg->nlmsg_len);
-        memcpy(*answer, buf, msg->nlmsg_len);
+        *answer = malloc(reply->nlmsg_len);
+        if(!*answer)
+        {
+            ERROR("Out of memory");
+            return -1;
+        }
+        memcpy(*answer, reply, reply->nlmsg_len);
     }
 
     return 0;
@@ -122,7 +143,6 @@ static const enum mnl_attr_data_type link_policy[IFLA_MAX + 1] =
     [IFLA_IFNAME] = MNL_TYPE_STRING,
     [IFLA_MTU] = MNL_TYPE_U32,
     [IFLA_MASTER] = MNL_TYPE_U32,
-    [IFLA_PROTINFO] = MNL_TYPE_U8,
     [IFLA_OPERSTATE] = MNL_TYPE_U8,
 };
 
@@ -134,11 +154,32 @@ static int link_attr_cb(const struct nlattr *attr, void *data)
     if(mnl_attr_type_valid(attr, IFLA_MAX) < 0)
         return MNL_CB_OK;
 
+    /* Skip a malformed attribute rather than drop the rest */
     if(mnl_attr_validate(attr, link_policy[type]) < 0)
-        return MNL_CB_ERROR;
+        return MNL_CB_OK;
 
     tb[type] = attr;
     return MNL_CB_OK;
+}
+
+/* IFLA_PROTINFO is a nested set of IFLA_BRPORT_* attributes in AF_BRIDGE
+ * messages, or a bare u8 state in older kernels.
+ */
+static int protinfo_state(const struct nlattr *protinfo)
+{
+    const struct nlattr *attr;
+
+    if(mnl_attr_get_payload_len(protinfo) == sizeof(uint8_t))
+        return mnl_attr_get_u8(protinfo);
+
+    mnl_attr_for_each_nested(attr, protinfo)
+    {
+        if(mnl_attr_get_type(attr) == IFLA_BRPORT_STATE
+           && mnl_attr_validate(attr, MNL_TYPE_U8) == 0)
+            return mnl_attr_get_u8(attr);
+    }
+
+    return -1;
 }
 
 static int link_cb(const struct nlmsghdr *n, void *data)
@@ -151,31 +192,31 @@ static int link_cb(const struct nlmsghdr *n, void *data)
     int br_index;
 
     if(n->nlmsg_type == NLMSG_DONE)
-        return 0;
+        return MNL_CB_OK;
 
     if(mnl_nlmsg_get_payload_len(n) < sizeof(*ifi))
     {
-        return -1;
+        return MNL_CB_ERROR;
     }
 
     af_family = ifi->ifi_family;
 
     if(af_family != AF_BRIDGE && af_family != AF_UNSPEC)
-        return 0;
+        return MNL_CB_OK;
 
     if(n->nlmsg_type != RTM_NEWLINK && n->nlmsg_type != RTM_DELLINK)
-        return 0;
+        return MNL_CB_OK;
 
     mnl_attr_parse(n, sizeof(*ifi), link_attr_cb, tb);
 
     /* Check if we got this from bonding */
     if(tb[IFLA_MASTER] && af_family != AF_BRIDGE)
-        return 0;
+        return MNL_CB_OK;
 
     if(tb[IFLA_IFNAME] == NULL)
     {
         ERROR("BUG: nil ifname");
-        return -1;
+        return MNL_CB_ERROR;
     }
 
     if(n->nlmsg_type == RTM_DELLINK)
@@ -225,8 +266,8 @@ static int link_cb(const struct nlmsghdr *n, void *data)
 
     if(tb[IFLA_PROTINFO])
     {
-        uint8_t state = mnl_attr_get_u8(tb[IFLA_PROTINFO]);
-        if(state <= BR_STATE_BLOCKING)
+        int state = protinfo_state(tb[IFLA_PROTINFO]);
+        if(state >= 0 && state <= BR_STATE_BLOCKING)
             LOG("state %s", port_states[state]);
         else
             LOG("state (%d)", state);
@@ -243,7 +284,7 @@ static int link_cb(const struct nlmsghdr *n, void *data)
 
     bridge_notify(br_index, ifi->ifi_index, newlink, ifi->ifi_flags);
 
-    return 0;
+    return MNL_CB_OK;
 }
 
 static int br_linkdump(struct mnl_socket *mnl, int family)
@@ -291,24 +332,34 @@ static int br_linkdump(struct mnl_socket *mnl, int family)
 
 static inline void br_ev_handler(uint32_t events, struct epoll_event_handler *h)
 {
-    char buf[MNL_SOCKET_BUFFER_SIZE];
+    static char buf[MNL_SOCKET_DUMP_SIZE];
     int ret;
 
     INFO("rcv messages");
 
-    ret = mnl_socket_recvfrom(mnl, buf, sizeof(buf));
-    while(ret > 0)
+    while(1)
     {
-        ret = mnl_cb_run(buf, ret, 0, 0, link_cb, NULL);
-        if(ret <= MNL_CB_STOP)
-            break;
-
         ret = mnl_socket_recvfrom(mnl, buf, sizeof(buf));
-    }
+        if(ret < 0)
+        {
+            int err = errno;
 
-    if(ret == -1)
-    {
-        ERROR("Error on bridge monitoring socket: %m");
+            if(err == EINTR)
+                continue;
+            if(err == EAGAIN || err == EWOULDBLOCK)
+                return;
+            ERROR("Error on bridge monitoring socket: %s", strerror(err));
+            /* Events were lost (ENOBUFS) or one was too big (ENOSPC):
+             * keep reading what is still queued */
+            if(err == ENOBUFS || err == ENOSPC)
+                continue;
+            return;
+        }
+        if(ret == 0)
+            return;
+
+        if(mnl_cb_run(buf, ret, 0, 0, link_cb, NULL) < 0)
+            ERROR("Error parsing bridge monitoring message: %m");
     }
 }
 
