@@ -143,7 +143,6 @@ static const enum mnl_attr_data_type link_policy[IFLA_MAX + 1] =
     [IFLA_IFNAME] = MNL_TYPE_STRING,
     [IFLA_MTU] = MNL_TYPE_U32,
     [IFLA_MASTER] = MNL_TYPE_U32,
-    [IFLA_PROTINFO] = MNL_TYPE_U8,
     [IFLA_OPERSTATE] = MNL_TYPE_U8,
 };
 
@@ -155,11 +154,32 @@ static int link_attr_cb(const struct nlattr *attr, void *data)
     if(mnl_attr_type_valid(attr, IFLA_MAX) < 0)
         return MNL_CB_OK;
 
+    /* Skip a malformed attribute rather than drop the rest */
     if(mnl_attr_validate(attr, link_policy[type]) < 0)
-        return MNL_CB_ERROR;
+        return MNL_CB_OK;
 
     tb[type] = attr;
     return MNL_CB_OK;
+}
+
+/* IFLA_PROTINFO is a nested set of IFLA_BRPORT_* attributes in AF_BRIDGE
+ * messages, or a bare u8 state in older kernels.
+ */
+static int protinfo_state(const struct nlattr *protinfo)
+{
+    const struct nlattr *attr;
+
+    if(mnl_attr_get_payload_len(protinfo) == sizeof(uint8_t))
+        return mnl_attr_get_u8(protinfo);
+
+    mnl_attr_for_each_nested(attr, protinfo)
+    {
+        if(mnl_attr_get_type(attr) == IFLA_BRPORT_STATE
+           && mnl_attr_validate(attr, MNL_TYPE_U8) == 0)
+            return mnl_attr_get_u8(attr);
+    }
+
+    return -1;
 }
 
 static int link_cb(const struct nlmsghdr *n, void *data)
@@ -246,8 +266,8 @@ static int link_cb(const struct nlmsghdr *n, void *data)
 
     if(tb[IFLA_PROTINFO])
     {
-        uint8_t state = mnl_attr_get_u8(tb[IFLA_PROTINFO]);
-        if(state <= BR_STATE_BLOCKING)
+        int state = protinfo_state(tb[IFLA_PROTINFO]);
+        if(state >= 0 && state <= BR_STATE_BLOCKING)
             LOG("state %s", port_states[state]);
         else
             LOG("state (%d)", state);
