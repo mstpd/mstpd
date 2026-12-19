@@ -172,31 +172,31 @@ static int link_cb(const struct nlmsghdr *n, void *data)
     int br_index;
 
     if(n->nlmsg_type == NLMSG_DONE)
-        return 0;
+        return MNL_CB_OK;
 
     if(mnl_nlmsg_get_payload_len(n) < sizeof(*ifi))
     {
-        return -1;
+        return MNL_CB_ERROR;
     }
 
     af_family = ifi->ifi_family;
 
     if(af_family != AF_BRIDGE && af_family != AF_UNSPEC)
-        return 0;
+        return MNL_CB_OK;
 
     if(n->nlmsg_type != RTM_NEWLINK && n->nlmsg_type != RTM_DELLINK)
-        return 0;
+        return MNL_CB_OK;
 
     mnl_attr_parse(n, sizeof(*ifi), link_attr_cb, tb);
 
     /* Check if we got this from bonding */
     if(tb[IFLA_MASTER] && af_family != AF_BRIDGE)
-        return 0;
+        return MNL_CB_OK;
 
     if(tb[IFLA_IFNAME] == NULL)
     {
         ERROR("BUG: nil ifname");
-        return -1;
+        return MNL_CB_ERROR;
     }
 
     if(n->nlmsg_type == RTM_DELLINK)
@@ -264,7 +264,7 @@ static int link_cb(const struct nlmsghdr *n, void *data)
 
     bridge_notify(br_index, ifi->ifi_index, newlink, ifi->ifi_flags);
 
-    return 0;
+    return MNL_CB_OK;
 }
 
 static int br_linkdump(struct mnl_socket *mnl, int family)
