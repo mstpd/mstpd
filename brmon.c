@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <time.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -62,8 +63,10 @@ static int state_seq;
 static int mnl_talk(struct mnl_socket *nl, struct nlmsghdr *msg,
                     struct nlmsghdr **answer)
 {
-    char buf[MNL_SOCKET_BUFFER_SIZE];
+    char buf[MNL_SOCKET_DUMP_SIZE];
     unsigned int seq = ++state_seq;
+    unsigned int portid = mnl_socket_get_portid(nl);
+    struct nlmsghdr *reply;
     int ret;
 
     msg->nlmsg_seq = seq;
@@ -76,23 +79,41 @@ static int mnl_talk(struct mnl_socket *nl, struct nlmsghdr *msg,
         return -1;
     }
 
-    ret = mnl_socket_recvfrom(nl, buf, sizeof(*buf));
-    if(ret < 0)
+    while(1)
     {
-        ERROR("mnl_socket_recvfrom failed: %m");
-        return -1;
+        ret = mnl_socket_recvfrom(nl, buf, sizeof(buf));
+        if(ret < 0)
+        {
+            if(errno == EINTR)
+                continue;
+            ERROR("mnl_socket_recvfrom failed: %m");
+            return -1;
+        }
+
+        reply = (struct nlmsghdr *)buf;
+        /* Skip a stale reply to an earlier request */
+        if(mnl_nlmsg_ok(reply, ret) && reply->nlmsg_seq != seq)
+            continue;
+
+        break;
     }
 
-    if(mnl_cb_run(buf, ret, seq, mnl_socket_get_portid(nl), NULL, NULL) < 0)
+    /* For an ACK, mnl_cb_run() sets errno to the kernel's error, if any */
+    if(mnl_cb_run(buf, ret, seq, portid, NULL, NULL) < 0)
     {
-        ERROR("mnl_cb_run failed: %m");
+        ERROR("RTNETLINK answers: %m");
         return -1;
     }
 
     if(answer)
     {
-        *answer = malloc(msg->nlmsg_len);
-        memcpy(*answer, buf, msg->nlmsg_len);
+        *answer = malloc(reply->nlmsg_len);
+        if(!*answer)
+        {
+            ERROR("Out of memory");
+            return -1;
+        }
+        memcpy(*answer, reply, reply->nlmsg_len);
     }
 
     return 0;
