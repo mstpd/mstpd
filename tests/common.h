@@ -29,6 +29,9 @@
 #endif
 
 extern int log_level;
+/* number of WARN() messages logged so far, and the text of the last one */
+extern unsigned int warning_count;
+extern char last_warning[256];
 
 /* sets up **state to track bridges */
 int prepare_test(void **state);

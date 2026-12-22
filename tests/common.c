@@ -246,6 +246,19 @@ void Dprintf(int level, const char *fmt, ...)
     printf("%s\n", logbuf);
 }
 
+unsigned int warning_count = 0;
+char last_warning[256];
+
+void Dprintf_warning(const char *fmt, ...)
+{
+    va_list ap;
+
+    ++warning_count;
+    va_start(ap, fmt);
+    vsnprintf(last_warning, sizeof(last_warning), fmt, ap);
+    va_end(ap);
+}
+
 void _ctl_err_log(char *fmt, ...)
 {
     /* unused */

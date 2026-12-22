@@ -19,6 +19,8 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include <errno.h>
+
 #include "epoll_loop.h"
 #include "bridge_ctl.h"
 #include "netif_utils.h"
@@ -28,6 +30,7 @@
 #include "ctl_socket_server.h"
 #include "driver.h"
 #include "bridge_track.h"
+#include "persistent_config.h"
 
 #define APP_NAME    "mstpd"
 
@@ -100,11 +103,15 @@ int main(int argc, char *argv[])
 {
     int c;
     int daemonize = 1;
+    static const char *config_path = NULL;
 
-    while((c = getopt(argc, argv, "Vdsv:")) != -1)
+    while((c = getopt(argc, argv, "Vdsc:v:")) != -1)
     {
         switch (c)
         {
+            case 'c':
+                config_path = optarg;
+                break;
             case 'd':
                 daemonize = 0;
                 break;
@@ -143,6 +150,30 @@ int main(int argc, char *argv[])
     if (sanity_check() < 0)
 	return EXIT_FAILURE;
 
+    if(config_path && 0 != access(config_path, R_OK))
+    {
+        ERROR("Can't read configuration file %s: %s", config_path, strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    const char *cfg = persistent_config_resolve(config_path);
+    if(cfg)
+    {
+        if(0 != persistent_config_load(cfg))
+        {
+            if(config_path)
+                ERROR("Couldn't load configuration file %s given with -c, "
+                      "exiting. Fix the errors logged above.", cfg);
+            else
+                ERROR("Couldn't load default configuration file %s, "
+                      "exiting. Fix the errors logged above or remove the "
+                      "file to start with built-in defaults.", cfg);
+            return EXIT_FAILURE;
+        }
+    }
+    else
+        INFO("No configuration file found, using defaults");
+
     if(daemonize)
     {
         FILE *f = fopen(MSTPD_PID_FILE, "w");
@@ -167,6 +198,7 @@ int main(int argc, char *argv[])
     TST(ctl_socket_init() == 0, -1);
     TST(packet_sock_init() == 0, -1);
     TST(netsock_init() == 0, -1);
+
     TST(init_bridge_ops() == 0, -1);
 
     c = epoll_main_loop(&quit);
@@ -182,7 +214,35 @@ int main(int argc, char *argv[])
 #include <stdarg.h>
 #include <time.h>
 
-void vDprintf(int level, const char *fmt, va_list ap)
+/** Map an internal mstpd log level to a syslog(3) priority.
+ * Lets syslog consumers such as journald filter messages by severity.
+ * syslog has no priority below LOG_DEBUG, so all levels above
+ * LOG_LEVEL_INFO, including LOG_LEVEL_STATE_MACHINE_TRANSITION, share it.
+ * @param level Internal log level (one of the LOG_LEVEL_* constants).
+ * @return LOG_ERR for LOG_LEVEL_ERROR, LOG_INFO for LOG_LEVEL_INFO;
+ *         otherwise LOG_DEBUG.
+ */
+static int log_level_to_syslog_priority(int level)
+{
+    switch(level)
+    {
+        case LOG_LEVEL_ERROR:
+            return LOG_ERR;
+        case LOG_LEVEL_INFO:
+            return LOG_INFO;
+        default:
+            /* LOG_LEVEL_DEBUG, LOG_LEVEL_STATE_MACHINE_TRANSITION and above */
+            return LOG_DEBUG;
+    }
+}
+
+/** Write a log message to stdout or syslog if the level is enabled.
+ * @param level Internal log level used for filtering against log_level.
+ * @param priority syslog(3) priority used when logging to syslog.
+ * @param fmt printf-style format string.
+ * @param ap Arguments for fmt.
+ */
+static void vlog_message(int level, int priority, const char *fmt, va_list ap)
 {
     if(level > log_level)
         return;
@@ -201,8 +261,13 @@ void vDprintf(int level, const char *fmt, va_list ap)
     }
     else
     {
-        vsyslog((level <= LOG_LEVEL_INFO) ? LOG_INFO : LOG_DEBUG, fmt, ap);
+        vsyslog(priority, fmt, ap);
     }
+}
+
+void vDprintf(int level, const char *fmt, va_list ap)
+{
+    vlog_message(level, log_level_to_syslog_priority(level), fmt, ap);
 }
 
 void Dprintf(int level, const char *fmt, ...)
@@ -210,6 +275,14 @@ void Dprintf(int level, const char *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     vDprintf(level, fmt, ap);
+    va_end(ap);
+}
+
+void Dprintf_warning(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vlog_message(LOG_LEVEL_ERROR, LOG_WARNING, fmt, ap);
     va_end(ap);
 }
 

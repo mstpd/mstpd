@@ -10,9 +10,11 @@ Group:         System Environment/Daemons
 Source0:       https://github.com/mstpd/mstpd/archive/%{version}/%{name}-%{version}.tar.gz
 %{?systemd_ordering}
 BuildRequires: gcc, make, systemd, pkgconfig, autoconf, automake, libmnl-devel
+BuildRequires: cjson-devel
 Requires: bridge-utils
 Requires: iproute
 Requires: libmnl
+Requires: cjson
 Requires: python3
 
 %description
