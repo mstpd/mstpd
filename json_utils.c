@@ -3,6 +3,7 @@
 
 #include <string.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <math.h>
 
 #include "json_utils.h"
@@ -92,6 +93,25 @@ field_result_t get_json_admin_p2p(cJSON *parent, const char *key,
     return FIELD_VALID;
 }
 
+bool parse_decimal_prefix(const char *s, const char **end, unsigned int *out)
+{
+    unsigned int value = 0;
+    const char *p;
+
+    for(p = s; *p >= '0' && *p <= '9'; ++p)
+    {
+        unsigned int digit = (unsigned int)(*p - '0');
+        value = value > (UINT_MAX - digit) / 10 ? UINT_MAX
+                                                 : value * 10 + digit;
+    }
+    if(p == s)
+        return false;
+
+    *end = p;
+    *out = value;
+    return true;
+}
+
 bool parse_index_list(cJSON *list_json, unsigned int min_index,
                       unsigned int max_index, unsigned int value,
                       __u16 *array)
@@ -105,32 +125,28 @@ bool parse_index_list(cJSON *list_json, unsigned int min_index,
         if(!cJSON_IsString(item))
             return false;
 
-        const char *s = item->valuestring;
-        char *end;
-        long first = strtol(s, &end, 10);
-        if(end == s || first < min_index || first > max_index)
+        const char *end;
+        unsigned int first, last;
+        if(!parse_decimal_prefix(item->valuestring, &end, &first)
+           || first < min_index || first > max_index)
             return false;
 
-        long last = first;
-        if(*end == '-')
-        {
-            char *end2;
-            last = strtol(end + 1, &end2, 10);
-            if(end2 == end + 1 || *end2 != '\0'
-               || last < min_index || last > max_index)
-                return false;
-        }
-        else if(*end != '\0')
+        last = first;
+        if(*end == '-'
+           && (!parse_decimal_prefix(end + 1, &end, &last)
+               || last < min_index || last > max_index))
+            return false;
+        if(*end != '\0')
             return false;
 
         if(first > last)
         {
-            long tmp = first;
+            unsigned int tmp = first;
             first = last;
             last = tmp;
         }
 
-        long idx;
+        unsigned int idx;
         for(idx = first; idx <= last; ++idx)
             array[idx] = (__u16)value;
     }

@@ -393,6 +393,119 @@ static void out_of_range_bridge_and_port_values_are_rejected(void **state)
     assert_int_equal(load_json_string("{\"bridges\":{}}"), 0);
 }
 
+/** Verify unknown keys are ignored with one warning each at every level.
+ * @param state CMocka test state; unused by this test.
+ */
+static void unknown_keys_are_ignored_with_warning(void **state)
+{
+    (void)state;
+    unsigned int before = warning_count;
+
+    assert_int_equal(load_json_string(
+        "{\"bogus-root\":1,\"bridges\":{\"br0\":{"
+        "\"bridge-priorty\":2,\"bogus-key\":1,"
+        "\"mstp\":{\"max-hop\":20,"
+            "\"mst-config-id\":{\"configuration-name\":\"x\",\"rev\":1},"
+            "\"vid2fid\":[{\"fid\":1,\"vids\":[\"1\"],\"vid\":[\"2\"]}],"
+            "\"fid2mstid\":[{\"mstid\":1,\"fids\":[\"1\"],\"fid\":[\"2\"]}],"
+            "\"msti\":{\"1\":{\"priority\":1}}},"
+        "\"ports\":{\"eth0\":{\"admin-edge\":true,"
+            "\"mstp\":{\"cist-cost\":1,"
+                "\"msti\":{\"1\":{\"cost\":1}}}}}}}}"), 0);
+    assert_int_equal(warning_count - before, 11);
+    assert_non_null(strstr(last_warning,
+        "Bridge 'br0' port 'eth0': ignoring unknown key 'mstp.msti.1.cost'"));
+
+    before = warning_count;
+    assert_int_equal(load_json_string(
+        "{\"bridges\":{\"br0\":{\"a\":1,\"b\":2}}}"), 0);
+    assert_int_equal(warning_count - before, 2);
+    assert_non_null(strstr(last_warning,
+                           "Bridge 'br0': ignoring unknown key 'b'"));
+
+    before = warning_count;
+    assert_int_equal(persistent_config_load(EXAMPLE_CONFIG_FILE), 0);
+    assert_int_equal(warning_count, before);
+}
+
+/** Verify MSTIDs up to MAX_MSTID can be configured and applied.
+ * @param state CMocka state used to track and clean up created objects.
+ */
+static void msti_ids_up_to_max_mstid_are_accepted(void **state)
+{
+    bridge_t *br;
+    port_t *ports[1];
+    MSTI_BridgeStatus bridge_status;
+    MSTI_PortStatus port_status;
+
+    assert_int_equal(load_json_string(
+        "{\"bridges\":{\"br0\":{\"mstp\":{"
+        "\"msti\":{\"64\":{\"bridge-priority\":3},"
+                  "\"4094\":{\"bridge-priority\":5}}},"
+        "\"ports\":{\"br0p1\":{\"mstp\":{\"msti\":{"
+            "\"4094\":{\"port-priority\":2}}}}}}}}"), 0);
+    assert_int_equal(alloc_bridge_ports(state, &br, "br0",
+                                        0x200000000001, &ports, 1), 0);
+    persistent_config_apply_to_bridge(br);
+    persistent_config_apply_to_port(ports[0]);
+
+    tree_t *tree = find_tree_by_mstid(br, 64);
+    assert_non_null(tree);
+    MSTP_IN_get_msti_bridge_status(tree, &bridge_status);
+    assert_int_equal(GET_PRIORITY_FROM_IDENTIFIER(bridge_status.bridge_id),
+                     0x30);
+    tree = find_tree_by_mstid(br, 4094);
+    assert_non_null(tree);
+    MSTP_IN_get_msti_bridge_status(tree, &bridge_status);
+    assert_int_equal(GET_PRIORITY_FROM_IDENTIFIER(bridge_status.bridge_id),
+                     0x50);
+
+    per_tree_port_t *ptp = find_ptp_by_mstid(ports[0], 4094);
+    assert_non_null(ptp);
+    MSTP_IN_get_msti_port_status(ptp, &port_status);
+    assert_int_equal(GET_PRIORITY_FROM_IDENTIFIER(port_status.port_id), 0x20);
+}
+
+/** Verify malformed documents, keys, and out-of-range values are rejected.
+ * @param state CMocka test state; unused by this test.
+ */
+static void malformed_values_are_rejected(void **state)
+{
+    (void)state;
+    const char *invalid_configs[] = {
+        "{\"bridges\":{}} garbage",
+        "{\"bridges\":{}}{}",
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"msti\":{\"0\":{}}}}}}",
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"msti\":{\"4095\":{}}}}}}",
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"msti\":{\" 5\":{}}}}}}",
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"msti\":{\"+5\":{}}}}}}",
+        "{\"bridges\":{\"br0\":{\"ports\":{\"eth0\":{\"mstp\":{"
+            "\"msti\":{\"4095\":{}}}}}}}}",
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"vid2fid\":[{"
+            "\"fid\":1,\"vids\":[\" 5\"]}]}}}}",
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"vid2fid\":[{"
+            "\"fid\":1,\"vids\":[\"+7\"]}]}}}}",
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"mst-config-id\":{"
+            "\"configuration-name\":\"x\",\"revision-level\":65536}}}}}",
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"mst-config-id\":{"
+            "\"configuration-name\":\"123456789012345678901234567890123\""
+            "}}}}}"
+    };
+    size_t i;
+
+    for(i = 0; i < sizeof(invalid_configs) / sizeof(invalid_configs[0]); ++i)
+    {
+        if(0 == load_json_string(invalid_configs[i]))
+            fail_msg("malformed JSON case %zu was accepted", i);
+    }
+
+    assert_int_equal(load_json_string("{\"bridges\":{}}\n\t "), 0);
+    assert_int_equal(load_json_string(
+        "{\"bridges\":{\"br0\":{\"mstp\":{\"mst-config-id\":{"
+        "\"configuration-name\":\"12345678901234567890123456789012\","
+        "\"revision-level\":65535}}}}}"), 0);
+}
+
 /** Run all persistent-configuration parser and apply tests.
  * @param argc Number of command-line arguments supplied by the C runtime.
  * @param argv Command-line argument vector supplied by the C runtime.
@@ -417,6 +530,10 @@ int main(int argc, char *argv[])
         cmocka_unit_test_setup_teardown(
             out_of_range_bridge_and_port_values_are_rejected,
             prepare_test, teardown_test),
+        cmocka_unit_test(unknown_keys_are_ignored_with_warning),
+        cmocka_unit_test_setup_teardown(msti_ids_up_to_max_mstid_are_accepted,
+                                        prepare_test, teardown_test),
+        cmocka_unit_test(malformed_values_are_rejected),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

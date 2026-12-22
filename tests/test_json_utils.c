@@ -127,7 +127,13 @@ static void index_list_values(void **state)
     cJSON *invalid = cJSON_Parse("[\"1\",\"3-x\"]");
     cJSON *out_of_bounds = cJSON_Parse("[\"1-9\"]");
     cJSON *wrong_type = cJSON_Parse("[1]");
+    const char *malformed[] = {
+        "[\" 5\"]", "[\"+7\"]", "[\"5 \"]", "[\"-3\"]", "[\"3-\"]",
+        "[\"3-+4\"]", "[\"3- 4\"]", "[\"0x5\"]", "[\"\"]",
+        "[\"99999999999999999999\"]"
+    };
     __u16 values[10] = { 0 };
+    size_t i;
 
     (void)state;
     assert_non_null(valid);
@@ -147,6 +153,15 @@ static void index_list_values(void **state)
     assert_false(parse_index_list(out_of_bounds, 1, 8, 1, values));
     assert_false(parse_index_list(wrong_type, 1, 8, 1, values));
     assert_false(parse_index_list(NULL, 1, 8, 1, values));
+
+    for(i = 0; i < sizeof(malformed) / sizeof(malformed[0]); ++i)
+    {
+        cJSON *list = cJSON_Parse(malformed[i]);
+        assert_non_null(list);
+        if(parse_index_list(list, 0, 8, 1, values))
+            fail_msg("malformed index list %s was accepted", malformed[i]);
+        cJSON_Delete(list);
+    }
 
     cJSON_Delete(valid);
     cJSON_Delete(invalid);
