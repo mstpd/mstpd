@@ -9,7 +9,7 @@ jobs:
     - uses: actions/checkout@v2
     - name: install dependencies
       shell: bash
-      run: sudo apt -y install libcmocka-dev libmnl-dev clang-tidy bear
+      run: sudo apt -y install libcmocka-dev libmnl-dev libcjson-dev clang-tidy bear
     - name: strict build and unit tests
       shell: bash
       run: .devcontainer/scripts/build.sh -t
