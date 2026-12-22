@@ -927,7 +927,12 @@ int CTL_reload_config(const char *path)
         return -1;
     }
 
-    return persistent_config_load(cfg);
+    if(0 != persistent_config_load(cfg))
+    {
+        ERROR("Keeping the current configuration");
+        return -1;
+    }
+    return 0;
 }
 
 /* Reload the persistent configuration and re-apply it to all bridges and

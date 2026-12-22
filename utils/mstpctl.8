@@ -35,6 +35,9 @@ configuration to mstpd through a temporary file in /run (falling back to
 /dev/shm or /tmp), which is removed after the command completes.
 The commands do not merge existing configs. The loaded config is always replaced entirely.
 If the specified config is incomplete, hardcoded default values are used for the missing parameters.
+Each parameter that falls back to its default is logged.
+Unknown keys, e.g. misspelled parameter names, are ignored and reported as
+warnings in the log and in the mstpctl output.
 
 .SH BRIDGE MANAGEMENT
 mstpd automatically tracks every bridge and bridge port present on the

@@ -55,15 +55,18 @@ facility.
 .It Fl c Ar file
 Load the persistent JSON configuration from
 .Ar file .
-If the file cannot be read,
-.Nm
-exits with an error.
 Without this option, the first readable file of
 .Pa /etc/mstpd/config.json
 and
 .Pa /usr/lib/mstpd/config.json
 is used.
 If none exists, the built-in defaults apply.
+If the configuration file, whether given with
+.Fl c
+or found in a default location, cannot be read or is invalid,
+.Nm
+logs the reason and exits with an error.
+Unknown keys in the file are ignored and logged as warnings.
 .It Fl d
 Do not daemonize.
 .Nm

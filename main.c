@@ -160,7 +160,16 @@ int main(int argc, char *argv[])
     if(cfg)
     {
         if(0 != persistent_config_load(cfg))
+        {
+            if(config_path)
+                ERROR("Couldn't load configuration file %s given with -c, "
+                      "exiting. Fix the errors logged above.", cfg);
+            else
+                ERROR("Couldn't load default configuration file %s, "
+                      "exiting. Fix the errors logged above or remove the "
+                      "file to start with built-in defaults.", cfg);
             return EXIT_FAILURE;
+        }
     }
     else
         INFO("No configuration file found, using defaults");
