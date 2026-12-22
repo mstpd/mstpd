@@ -227,7 +227,13 @@ static int log_level_to_syslog_priority(int level)
     }
 }
 
-void vDprintf(int level, const char *fmt, va_list ap)
+/** Write a log message to stdout or syslog if the level is enabled.
+ * @param level Internal log level used for filtering against log_level.
+ * @param priority syslog(3) priority used when logging to syslog.
+ * @param fmt printf-style format string.
+ * @param ap Arguments for fmt.
+ */
+static void vlog_message(int level, int priority, const char *fmt, va_list ap)
 {
     if(level > log_level)
         return;
@@ -246,8 +252,13 @@ void vDprintf(int level, const char *fmt, va_list ap)
     }
     else
     {
-        vsyslog(log_level_to_syslog_priority(level), fmt, ap);
+        vsyslog(priority, fmt, ap);
     }
+}
+
+void vDprintf(int level, const char *fmt, va_list ap)
+{
+    vlog_message(level, log_level_to_syslog_priority(level), fmt, ap);
 }
 
 void Dprintf(int level, const char *fmt, ...)
@@ -255,6 +266,14 @@ void Dprintf(int level, const char *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     vDprintf(level, fmt, ap);
+    va_end(ap);
+}
+
+void Dprintf_warning(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vlog_message(LOG_LEVEL_ERROR, LOG_WARNING, fmt, ap);
     va_end(ap);
 }
 

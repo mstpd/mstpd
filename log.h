@@ -26,6 +26,9 @@
 
 extern void Dprintf(int level, const char *fmt, ...);
 extern void vDprintf(int level, const char *fmt, va_list ap);
+/* Shown whenever errors are shown, but logged with syslog priority
+ * LOG_WARNING instead of LOG_ERR */
+extern void Dprintf_warning(const char *fmt, ...);
 extern int log_level;
 
 #define PRINT(_level, _fmt, _args...) Dprintf(_level, _fmt, ##_args)
@@ -50,6 +53,9 @@ extern int log_level;
 #define ERROR(_fmt, _args...) \
     PRINT(LOG_LEVEL_ERROR, "%s: " _fmt, __PRETTY_FUNCTION__, ##_args)
 
+#define WARN(_fmt, _args...) \
+    Dprintf_warning("%s: " _fmt, __PRETTY_FUNCTION__, ##_args)
+
 #else
 #include "ctl_socket_server.h"
 #define ERROR(_fmt, _args...)                                           \
@@ -57,6 +63,13 @@ extern int log_level;
         PRINT(LOG_LEVEL_ERROR, "error, %s: " _fmt, __PRETTY_FUNCTION__, \
               ##_args);                                                 \
         ctl_err_log(_fmt "\n", ##_args);                                \
+    })
+
+#define WARN(_fmt, _args...)                                            \
+    ({                                                                  \
+        Dprintf_warning("warning, %s: " _fmt, __PRETTY_FUNCTION__,      \
+                        ##_args);                                       \
+        ctl_err_log("Warning: " _fmt "\n", ##_args);                    \
     })
 #endif
 
