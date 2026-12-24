@@ -18,6 +18,21 @@ Official repository: https://github.com/mstpd/mstpd
 
 *IRC: Feel free to join and chat with us on #mstpd @ OFTC!*
 
+Running the Linux unit tests
+----------------------------
+
+Install the development headers for cmocka and libmnl before configuring
+the build. On Ubuntu the packages are `libcmocka-dev` and `libmnl-dev`.
+From a checkout with the Autotools build dependencies installed, run:
+
+    ./autogen.sh
+    ./configure --enable-devel
+    make check V=s
+
+If you installed cmocka after configuring the tree, run configure again
+so it detects the library. See the [Linux CI job](.github/workflows/build.yml)
+for the build and test sequence.
+
 Implementation Features
 -----------------------
 
